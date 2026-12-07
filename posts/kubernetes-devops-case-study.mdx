@@ -1,7 +1,7 @@
 ---
 title: "From Local k3d to GitOps, Service Mesh, and Serverless: My Kubernetes Journey"
 date: "2026-12-03"
-description: "A practical case study of building, scaling, and operating production-style Kubernetes systems across GKE, ArgoCD, Terraform, Istio Ambient Mode, Kubebuilder, and Knative."
+description: "A practical case study of building, scaling, and operating Kubernetes systems across GKE, ArgoCD, Terraform, Istio Ambient Mode, Kubebuilder, and Knative."
 tags:
   [
     "Kubernetes",
@@ -17,90 +17,56 @@ image: "/images/kubernetes-devops-case-study/kiali-greeter-split.png"
 status: "published"
 ---
 
-When I started working through [DevOps with Kubernetes](https://devopswithkubernetes.com/), I expected to learn how to write a few `Deployment` and `Service` YAML files and call it a day. Instead, it turned into a full-scale platform engineering journey—from running my first containers on local `k3d` all the way to operating a decoupled GitOps pipeline on Google Kubernetes Engine (GKE), writing a custom Kubernetes Operator with Kubebuilder, splitting live traffic with Istio Ambient Mode, and running serverless workloads on Knative.
+When I started [DevOps with Kubernetes](https://devopswithkubernetes.com/), I thought I would just learn how to write a few Deployment and Service YAML files and move on. Instead, it ended up covering a lot more than I expected. I went from running my first containers locally on k3d to setting up a decoupled GitOps pipeline on Google Kubernetes Engine (GKE), writing a Kubernetes Operator with Kubebuilder, splitting traffic with Istio Ambient Mode, and trying out serverless on Knative.
 
-In this case study, I'll walk through the architecture I built across [KubernetesSubmissions](https://github.com/SadmanYasar/KubernetesSubmissions) and [the-project-gitops-config](https://github.com/SadmanYasar/the-project-gitops-config), the real bugs I hit along the way, and the trade-offs that actually matter when you move from tutorials to real-world systems.
+In this post, I want to walk through what I built across [KubernetesSubmissions](https://github.com/SadmanYasar/KubernetesSubmissions) and [the-project-gitops-config](https://github.com/SadmanYasar/the-project-gitops-config), the bugs I ran into, and what I actually learned from doing it hands-on.
 
----
+## Starting on k3d and Moving to GKE
 
-## 1. Starting Small: Containers, Storage, and Moving to GKE
+The course starts small with a multi-container pod (`log_output`, where a writer and reader container share an `emptyDir` volume) and a Go and PostgreSQL Todo app (`the_project`). Locally on k3d, persistent storage meant manually creating a `PersistentVolume` bound to a host path on a specific node.
 
-The journey started with a simple multi-container Pod pattern (`log_output` with a writer and reader sharing an `emptyDir` volume) and a Go/PostgreSQL Todo application (`the_project`). Locally on `k3d`, persistence meant manually creating a `PersistentVolume` bound to a host path on a specific node.
-
-Moving to **GKE** immediately changed how I thought about storage and operations:
-- **Dynamic Provisioning:** Instead of hand-crafting `PersistentVolume`s, GKE's CSI driver (`standard-rwo`) dynamically provisions Google Cloud Persistent Disks from `PersistentVolumeClaim`s and `StatefulSet` `volumeClaimTemplates`.
-- **Backups & Observability:** I set up a Kubernetes `CronJob` running `pg_dump` to stream compressed PostgreSQL backups to a Google Cloud Storage (GCS) bucket, and deployed **Prometheus** + **Grafana** + **Loki** via Helm to query cluster state.
+Moving to GKE changed how storage and operations worked. Instead of writing `PersistentVolume` manifests by hand, GKE's default CSI storage class (`standard-rwo`) dynamically provisions Google Cloud Persistent Disks from `PersistentVolumeClaim`s and `StatefulSet` `volumeClaimTemplates`. I also added a Kubernetes `CronJob` that runs `pg_dump` and streams compressed PostgreSQL backups to a Google Cloud Storage (GCS) bucket, and installed Prometheus, Grafana, and Loki with Helm to query cluster metrics and logs.
 
 ![Prometheus Query Result](/images/kubernetes-devops-case-study/prometheus-query.png)
 
-### The GKE Cost Wake-Up Call
-One of the most practical lessons had nothing to do with YAML: **cloud billing**. In less than a month, my GCP usage hit over RM450 (~$100+ USD, thankfully covered by free trial credits)—driven by:
-1. GKE's `$0.10/hour` cluster control-plane fee.
-2. LoadBalancers provisioned by `Ingress` resources (~$18–25/month each).
-3. `e2-small` worker nodes and Cloud Monitoring ingestion running 24/7.
+One thing that surprised me early on was cloud billing. In less than a month, my GCP usage went over RM450 (covered by free trial credits). Most of it was not even from heavy traffic. It came from GKE's `$0.10/hour` cluster management fee, LoadBalancers created by Ingress resources, `e2-small` nodes running 24/7, and Cloud Monitoring ingestion. Because of that, I parameterized `node_count` in Terraform so I can scale the node pool to `0` whenever I am not testing, and I used local k3d whenever a cloud cluster was not needed.
 
-Learning to parameterize `node_count = 0` in Terraform and scale nodes down when idle—while keeping local `k3d` for experimentation—is a habit I'll carry into every cloud project.
+## Event-Driven Notifications with NATS and Rust
 
----
+To decouple notifications from the Go Todo backend, I deployed NATS using Helm and wrote a small Rust `broadcaster` service with `async-nats` and `tokio`.
 
-## 2. Event-Driven Microservices: NATS + Rust Broadcaster
-
-To decouple notifications from the Todo Backend, I introduced **NATS** (installed via Helm) and built a lightweight **Rust** `broadcaster` service using `async-nats` and `tokio`.
-
-Whenever a todo is created or updated, the Go backend publishes an event to NATS. The Rust broadcaster runs with **6 replicas** using a NATS **queue group** (`broadcaster-group`), which guarantees that even with 6 pods listening, each event is delivered to Slack **exactly once** without duplicates.
+Whenever a todo is created or completed, the backend publishes an event to NATS. The Rust broadcaster runs with 6 replicas subscribed to a NATS queue group (`broadcaster-group`). Even with 6 pods running at once, NATS delivers each message to only one subscriber in the group, so Slack gets each notification exactly once without duplicates.
 
 ![Slack Todo Notifications](/images/kubernetes-devops-case-study/slack-notification.png)
 
----
+## Moving to GitOps with ArgoCD and Terraform
 
-## 3. Production-Grade GitOps: Decoupling Code, Config, and Secrets
+At first, my CI/CD pipeline was push-based, meaning GitHub Actions ran `kubectl apply` directly against the cluster. That works for a solo project, but it requires giving CI direct cluster credentials.
 
-Early on, I used push-based CI/CD (`kubectl apply` from GitHub Actions). That works for small projects, but it means giving your CI runner direct admin access to your cluster.
+Switching to pull-based GitOps with ArgoCD made the setup much cleaner. I split the project into two repositories: [`KubernetesSubmissions`](https://github.com/SadmanYasar/KubernetesSubmissions) for application code and CI workflows, and [`the-project-gitops-config`](https://github.com/SadmanYasar/the-project-gitops-config) for Kubernetes manifests and Terraform code. Inside the config repo, a shared Kustomize `base/` feeds two overlays: `overlays/staging/` (where the broadcaster only logs events and DB backups are excluded) and `overlays/prod/` (where Slack forwarding and daily GCS backups are enabled).
 
-Switching to **pull-based GitOps with ArgoCD** flipped that model:
-- **Two-Repo Architecture:** I separated application source code ([`KubernetesSubmissions`](https://github.com/SadmanYasar/KubernetesSubmissions)) from cluster configuration and infrastructure ([`the-project-gitops-config`](https://github.com/SadmanYasar/the-project-gitops-config)).
-- **Kustomize Overlays (`staging` vs `prod`):** A shared `base/` feeds `overlays/staging/` (log-only broadcaster, no DB backups) and `overlays/prod/` (Slack forwarding enabled, daily GCS backups).
-- **Zero-Key Auth:** GitHub Actions authenticates to GCP via **Workload Identity Federation** (no static JSON keys), builds images to Google Artifact Registry, and updates image tags in the config repo using an SSH Deploy Key.
-- **Terraform CI/CD:** Infrastructure lives in `terraform/` with remote state in GCS (`gs://dwk-tfstate-513220`), running `terraform plan` on PRs and `terraform apply` on merge.
+For authentication, GitHub Actions uses GCP Workload Identity Federation instead of static service account JSON keys. When I push code, CI builds the image to Google Artifact Registry and updates the image tag in the config repo using an SSH deploy key. ArgoCD watches the config repo and syncs the cluster automatically. Terraform also runs in CI with remote state stored in GCS (`gs://dwk-tfstate-513220`), running `terraform plan` on pull requests and `terraform apply` on merge.
 
 ![ArgoCD GitOps Sync](/images/kubernetes-devops-case-study/argocd-log-output.png)
 
-### Fixing Plaintext Secrets Before Going Public
-During a security audit before making the config repo public, I caught a classic mistake: `base/secret.yaml` had a plaintext `POSTGRES_PASSWORD` committed to Git. To fix it the industry-standard way, I removed `secret.yaml` from Git and configured **External Secrets Operator (ESO)** with **Google Cloud Secret Manager** + **Workload Identity**. Now Git only holds a safe `ExternalSecret` reference, and ESO syncs the real password into the cluster at runtime.
+Before making the config repository public, I audited it and caught a real security issue: `base/secret.yaml` had a plaintext `POSTGRES_PASSWORD` committed in Git. I removed `secret.yaml` and set up External Secrets Operator (ESO) with Google Cloud Secret Manager and Workload Identity. That way, Git only stores an `ExternalSecret` manifest pointing to the secret name, and ESO pulls the actual password from GCP at runtime.
 
----
+## Writing a Kubernetes Operator with Kubebuilder
 
-## 4. Extending Kubernetes: Kubebuilder Operator
+For the custom controller exercise (`DummySite`), I first wrote a simple watcher using `k8s.io/client-go` in a single `main.go` file. It worked, but in a real job teams usually use Kubebuilder, so I rebuilt it as `dummysite-operator` with Kubebuilder.
 
-For the custom controller exercise (`DummySite`), I initially wrote a raw `k8s.io/client-go` watcher in a single `main.go`. It worked, but I wanted to learn what real teams use in production—so I rebuilt it as **`dummysite-operator`** using **Kubebuilder**.
+With Kubebuilder, `DummySiteSpec` (`website_url`) is a typed Go struct, `make manifests` generates the CRD and RBAC YAML from comments, and `controller-runtime` handles caching, retries, and self-healing via `.Owns()`. When a `DummySite` resource is applied, the operator creates a `Deployment` (with a `curl` init container that downloads the HTML into an `emptyDir` volume for `nginx:alpine` to serve) and a `Service`, with `OwnerReferences` so deleting the `DummySite` cleans everything up automatically.
 
-With Kubebuilder:
-- `DummySiteSpec` (`website_url`) is strongly typed in Go.
-- `make manifests` auto-generates the CRD and RBAC YAML from Go comments.
-- `controller-runtime` gives you informers, workqueues with retries, and `.Owns()` self-healing out of the box.
+## Istio Ambient Mode and Knative Serverless
 
-When a user applies a `DummySite`, the operator reconciles a `Deployment` (using a `curl` `initContainer` + `emptyDir` + `nginx:alpine`) and a `Service`, with `OwnerReferences` for automatic garbage collection.
+In the last part of the course, I worked with Istio and Knative locally on k3d.
 
----
-
-## 5. Service Mesh & Serverless: Istio Ambient Mode and Knative
-
-In the final chapter, I explored two major platform layers on top of Kubernetes:
-
-### Istio Ambient Mode (Sidecar-less)
-Traditional service meshes inject an Envoy sidecar into every pod. **Istio Ambient Mode** removes sidecars completely, using `ztunnel` (node-level L4/mTLS) and a **Waypoint Proxy** (namespace-level L7 routing).
-
-I hit a real-world debugging challenge on `k3d` (`v1.33`): `ztunnel` pods timed out because `istio-cni-node` placed the CNI binary at `/bin/istio-cni` while K3s `kubelet` looked in `/var/lib/rancher/k3s/data/cni/`. Symlinking the binary across nodes fixed it immediately. Once running, I extended `log_output` to call a new FastAPI `greeter` service and split traffic **75% / 25%** between `v1` and `v2` using a Gateway API `HTTPRoute`—visualized live in **Kiali**.
+Traditional Istio injects an Envoy sidecar into every pod, whereas Istio Ambient Mode runs sidecar-less using `ztunnel` per node for L4/mTLS and a Waypoint Proxy per namespace for L7 routing. I ran into a tricky bug on K3s `v1.33` where `ztunnel` pods timed out because `istio-cni-node` placed the binary at `/bin/istio-cni` while kubelet looked in `/var/lib/rancher/k3s/data/cni/`. Symlinking the binary across the k3d nodes fixed it. After that, I extended `log_output` to call a new FastAPI `greeter` service and used a Gateway API `HTTPRoute` to split traffic 75% to `v1` and 25% to `v2`, which I verified in Kiali.
 
 ![Kiali Greeter Traffic Split](/images/kubernetes-devops-case-study/kiali-greeter-split.png)
 
-### Knative Serving (Serverless)
-Finally, I installed **Knative Serving** + **Kourier** + `sslip.io` Magic DNS on `k3d` and converted `ping-pong` into a serverless `ksvc`. Watching pods automatically scale to `0` when idle and cold-start on incoming HTTP requests—and splitting traffic 50/50 across immutable revisions—made it click why platforms like Google Cloud Run are built on Knative.
+Finally, I installed Knative Serving with Kourier and `sslip.io` DNS on k3d and converted `ping-pong` into a Knative serverless service (`ksvc`). Seeing pods scale down to `0` when idle, spin back up on incoming HTTP requests, and split traffic 50/50 across revisions made it clear how platforms like Google Cloud Run work under the hood.
 
----
+## What I Took Away from This
 
-## Key Takeaways
-
-1. **Start simple, decouple when needed:** You don't need Istio, NATS, and 2 repositories for a small monolith—use them when team boundaries, independent scaling, or zero-code traffic control justify the operational overhead.
-2. **GitOps is about blast radius and auditability:** Separating code from config, using Workload Identity instead of static keys, and keeping secrets in Secret Manager + ESO are habits worth using from day one.
-3. **Debugging is where you actually learn:** Fixing CNI paths on K3s, Flannel IP exhaustion, Kustomize image-tag overrides, and GKE memory limits taught me far more than when everything worked on the first try.
+Looking back, the biggest lesson is that you do not need Istio, NATS, and two separate GitOps repos for a small app. A monolith is still simpler until team size or scaling requirements actually demand microservices. When you do need Kubernetes, separating code from config, using Workload Identity instead of static keys, and keeping secrets in a secret manager are habits worth using from the start. And honestly, debugging the broken parts (like K3s CNI paths, Flannel running out of IPs, Kustomize overrides, and GKE memory limits) taught me way more than when everything worked on the first try.
