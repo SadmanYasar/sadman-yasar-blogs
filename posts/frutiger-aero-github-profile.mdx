@@ -1,0 +1,143 @@
+---
+title: "I Built a 2000s PS2 Frutiger Aero GitHub Profile README With Python, Shaders, and Spritesheets"
+date: "2026-12-24"
+description: "How I turned my GitHub profile README into an animated sunlit turquoise canal with low-poly PS2 cats, 3D-warped live stats, NumPy shaders, and daily GitHub Actions updates."
+tags:
+  [
+    "GitHub",
+    "Python",
+    "Frutiger Aero",
+    "Pillow",
+    "NumPy",
+    "GitHub Actions",
+    "GraphQL",
+    "Shaders",
+  ]
+image: "https://raw.githubusercontent.com/SadmanYasar/SadmanYasar/main/assets/hero_bot.gif"
+status: "published"
+---
+
+Most GitHub profile READMEs look the same. A waving hand emoji, a row of tech-stack badges, a stats card from some third-party service, and a snake eating the contribution graph.
+
+Mine is a sunlit turquoise canal with low-poly PS2 cats relaxing beside it and goldfish swimming overhead.
+
+![Animated PS2 low-poly cats by a turquoise canal](https://raw.githubusercontent.com/SadmanYasar/SadmanYasar/main/assets/hero_bot.gif)
+
+<XEmbed url="https://x.com/sadmanyasar_/status/2135851158354985447" />
+
+In this post, I want to walk through how I built my [Frutiger Aero GitHub profile](https://github.com/SadmanYasar/SadmanYasar): how the art and shaders were made, how the data stays live without me touching it, and the trade-offs I ran into. If you have ever wanted your profile to feel like a place instead of a resume, this should give you a starting point.
+
+## Why Frutiger Aero?
+
+Frutiger Aero is that glossy 2000s aesthetic: aqua gradients, bubbles, tropical fish, glassy UI, everything looking like the inside of a very optimistic aquarium. Think Windows Vista wallpapers and PS2-era game menus.
+
+I picked it for a simple reason: it is the opposite of the dark, minimal, "serious engineer" profile everyone (including past me) defaults to. A profile README is one of the few places on GitHub where personality is actually allowed, so I figured I might as well commit to the bit.
+
+The whole profile is one continuous scene, top to bottom:
+
+- A hero atrium split into two seamless GIF slices (`hero_top.gif` and `hero_bot.gif`) with my name and **live stats warped in 3D perspective onto the curved glass balcony walls**: followers, total stars, merged PRs, and all-time commits
+- Animated PS2 low-poly cats by the canal: a sitting orange tabby (slow blink, ear twitch, tail swish), a sleeping calico (breathing with floating `z Z`), and a white kitten dipping its paw into the water with synced ripples, plus four goldfish hovering inside an overhead glass sky-tube
+- Five bobbing, clickable 3D-angled Aqua glass link pills for portfolio, GitHub, LinkedIn, blog, and email
+- An "Aqua Tile Matrix" showing my last 52 weeks of contribution activity
+- Four clickable, 3D-tilted frosted glass cards for featured projects
+- A 2027 tech-stack toolkit and footer
+
+Every one of those is a GIF. There is almost no Markdown text in the README at all.
+
+## How the art, spritesheets, and shaders were built
+
+I built this inside **Google Antigravity** using **Gemini models** to orchestrate the Python pipeline, iterate on local visual previews, and manage the PRs. For the artwork, I used **Gemini image generation** (via both Antigravity and Google AI Studio / Gemini Web App) to:
+
+1. Generate the sunlit **2000s PS2 low-poly Frutiger Aero atrium**, plus an extended `2:3` vertical background (`layer_bg_extended.jpg`) so the turquoise hexagon-tiled canal runs continuously behind the lower cards with no mirrored seam.
+2. Unstack the scene into **`2048×2048` native RGBA layers** (`layer_trees.png` and `layer_bubbles.png`).
+3. Generate **four `3×3` (9-frame) spritesheets** on flat `#FF00FF` magenta (`sprite_tabby.jpeg`, `sprite_calico.jpeg`, `sprite_kitten.jpeg`, `sprite_goldfish.jpeg`).
+
+A few rendering tricks made the biggest difference in the final output:
+
+- **Full-resolution chroma-key before downscaling:** `render.py` strips `#FF00FF` magenta and despills fringe pixels in NumPy at full `2048×2048` resolution *before* `LANCZOS` downscaling and `UnsharpMask` sharpening. Keying after resizing blurs polygon edges and leaves pink halos.
+- **3D perspective homography in pure Python:** Using `PIL.Image.Transform.PERSPECTIVE` and Gaussian elimination, the live stats are warped onto the left and right curved glass balcony walls, while the link pills and project plaques sit tilted in 3D space.
+- **2-pass vectorized NumPy shaders (`shaders.py`):** No GPU or headless OpenGL required on GitHub Actions `ubuntu-latest`. Pass 1 applies animated underwater caustics, diagonal glass-roof sunbeams, and edge-weighted chromatic aberration to the **background only** so foreground cat and fish facets stay sharp. Pass 2 adds dreamy PS2 bloom and a pulsing lens flare on the geodesic dome *before* compositing the frosted UI so all text stays crisp.
+- **Bolted-trunk palm sway:** Instead of shifting the whole tree layer left and right, a power-curved horizontal shear (`clip((470 - y) / 310)^1.6`) moves only the upper fronds while keeping every trunk locked to its planter.
+- **Mathematically seamless bubble loops:** A single `sin(frac * pi)` fade leaves a blank gap at the loop seam, and modulo wrapping teleports bubbles downward. Switching to a **two-phase cross-fading loop** (`0.0` and `0.5` offsets) for `layer_bubbles.png` and strictly periodic `form → rise → fade` lifecycles (`u = (frac + phase) % 1.0`) for the procedural bubbles makes frame 18 wrap smoothly into frame 0.
+- **Splitting the hero for GitHub's 5 MB limit:** A single 256-color `hero.gif` went over 5 MB, which breaks GitHub's Camo proxy. Splitting it seamlessly into `hero_top.gif` and `hero_bot.gif` (~3 MB each) stayed safely under the limit *and* gave the cats their own dedicated 256-color palette.
+
+## The trick: the README is just images, the images are code
+
+GitHub READMEs do not let you run JavaScript or CSS, so anything animated or dynamic has to be an image. Most people solve this with third-party stat-card services. I wanted full control over the art direction, so the images are **rendered by Python scripts in the repo itself**.
+
+The pipeline has three stages under `tools/profile/`:
+
+1. **`fetch.py`** pulls my data from the GitHub GraphQL API: followers, stars across my public repos, merged PRs, and my full contribution calendar for every year I have been on GitHub (it also computes current and longest streaks).
+2. **`render.py`** (with **`shaders.py`**) slices the spritesheets, composites the layered artwork, runs the NumPy post-processing passes, projects the live stats in 3D perspective, and exports the GIF slices using Pillow and NumPy.
+3. **`readme.py`** regenerates `README.md` so the alt text always carries the current numbers too. That matters for accessibility: a screen reader should get "36 followers, 113 stars, 97 PRs merged, 7,890 commits" even though the visible text is pixels.
+
+Then a GitHub Actions workflow ties it together:
+
+```yaml
+name: Refresh Cat Cafe Profile
+
+on:
+  schedule:
+    - cron: "17 12 * * *"   # Daily at 12:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install -r tools/profile/requirements.txt
+      - run: python tools/profile/fetch.py
+        env:
+          PROFILE_TOKEN: ${{ secrets.PROFILE_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
+      - run: python tools/profile/render.py
+      - run: python tools/profile/readme.py
+      - run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add assets tools/profile/data README.md
+          git diff --cached --quiet || (git commit -m "Cat Cafe: refresh profile" && git push)
+```
+
+Every day at 12:17 UTC, the workflow fetches fresh numbers, re-renders the GIFs on CPU in under a minute (~40 seconds in CI), and commits them back only if something actually changed.
+
+![Aqua Tile Matrix: 52 weeks of contribution activity](https://raw.githubusercontent.com/SadmanYasar/SadmanYasar/main/assets/city.gif)
+
+## Details I am quietly proud of
+
+**It fails safe.** `fetch.py` starts from the previous `stats.json` and only overwrites what it successfully fetched. If the GraphQL API has a bad day, the profile keeps yesterday's numbers instead of rendering zeros or crashing the workflow. It only exits with an error if *every* source fails.
+
+**One GraphQL query per concern.** The contribution calendar is fetched for all years in a single query using aliases (one `contributionsCollection` per year), stitched together client-side. No pagination loops, no REST endpoint juggling.
+
+**Seamless single-column layout.** The hero slices, link pills (each 20% wide, five across), activity matrix, project cards (50% each, two per row), and toolkit stack edge-to-edge, so the scene reads as one continuous place on desktop and mobile instead of a collage of cards.
+
+**Fonts are vendored.** Plus Jakarta Sans for display text, JetBrains Mono for numbers, both living in `tools/profile/fonts/` so CI never falls back to a generic system font.
+
+## The honest trade-offs
+
+It is not all bubbles and goldfish:
+
+- **GIFs are heavy.** Even split under GitHub's 5 MB cap, the two hero GIFs are ~3 MB each. On a slow connection my profile loads like it is 2007, which is thematically appropriate, but still a real cost.
+- **GitHub's Camo CDN caches README images.** Even right after merging a fix to `main`, GitHub can briefly serve the previous cached GIF until Camo rolls over (or until a hard refresh).
+- **Text in images is not selectable or searchable.** Alt-text regeneration helps screen readers, but nobody can Ctrl+F my tech stack. I accept that for the profile page; my portfolio site carries the searchable version.
+- **It is a maintenance commitment.** A daily bot committing to your profile repo means the repo history is mostly "Cat Cafe: refresh profile". I find that funny. Your mileage may vary.
+- **Art direction takes longer than code.** The pipeline was the easy part. Getting layered sprites, water shading, chroma-keying, and typography to feel like one scene took far more iterations than the GraphQL queries.
+
+## Steal this structure
+
+If you want to build your own version, Frutiger Aero or otherwise, the shape that worked for me is:
+
+1. Pick **one scene or theme** and design the whole profile as a single composition, not a grid of widgets.
+2. Render images with code you control (Pillow + NumPy is plenty, even for custom shaders) instead of depending on third-party card services.
+3. Fetch data with the GraphQL API, cache it in a JSON file, and **fail safe** to the last good values.
+4. Let GitHub Actions on a daily cron do the refreshing, and only commit when something changed.
+5. Regenerate alt text with the live numbers, every time.
+
+The full source is open: [github.com/SadmanYasar/SadmanYasar](https://github.com/SadmanYasar/SadmanYasar). Fork it, replace the cats with whatever your aesthetic demands, and make your profile a place people remember.
