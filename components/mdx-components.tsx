@@ -1,8 +1,10 @@
 import React from "react";
 import CustomLink from "@/components/custom-link";
 import CustomCodeBlock from "@/components/custom-code-block";
+import XEmbed from "@/components/x-embed";
 
 export const mdxComponents = {
+  XEmbed,
   a: CustomLink,
   p: (props: React.HTMLAttributes<HTMLParagraphElement>) => (
     <p className="mb-8 text-lg text-justify" {...props} />
