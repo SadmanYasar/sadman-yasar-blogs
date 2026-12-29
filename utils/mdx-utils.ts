@@ -26,6 +26,10 @@ export interface PostData {
   filePath: string;
 }
 
+export function getPostSlug(filePath: string): string {
+  return filePath.replace(/\.mdx?$/, '');
+}
+
 export function getSortedPostsData(): PostData[] {
   if (!fs.existsSync(POSTS_PATH)) return [];
 

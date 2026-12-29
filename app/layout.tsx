@@ -31,6 +31,7 @@ export const metadata: Metadata = {
   openGraph: {
     title: siteConfig.title,
     description: siteConfig.description,
+    url: siteConfig.siteUrl,
     images: [{ url: profileData.profile }],
     siteName: siteConfig.title,
     type: "website",

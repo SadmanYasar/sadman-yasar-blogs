@@ -1,5 +1,5 @@
 import type { MetadataRoute } from 'next';
-import { getSortedPostsData } from '@/utils/mdx-utils';
+import { getPostSlug, getSortedPostsData } from '@/utils/mdx-utils';
 import { siteConfig } from 'data/config';
 
 export default function sitemap(): MetadataRoute.Sitemap {
@@ -7,7 +7,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
   const posts = getSortedPostsData();
 
   const postEntries: MetadataRoute.Sitemap = posts.map((post) => {
-    const slug = post.filePath.replace(/\.mdx?$/, '');
+    const slug = getPostSlug(post.filePath);
     return {
       url: `${baseUrl}/posts/${slug}`,
       lastModified: post.data.date ? new Date(post.data.date) : new Date(),
@@ -22,12 +22,6 @@ export default function sitemap(): MetadataRoute.Sitemap {
       lastModified: new Date(),
       changeFrequency: 'weekly',
       priority: 1.0,
-    },
-    {
-      url: `${baseUrl}/blog`,
-      lastModified: new Date(),
-      changeFrequency: 'weekly',
-      priority: 0.8,
     },
     ...postEntries,
   ];
