@@ -8,8 +8,20 @@ import Layout from "@/components/layout";
 import ScrollBar from "@/components/scroll-bar";
 import DateRenderer from "@/components/date";
 import Comments from "@/components/comments";
+import JsonLd from "@/components/json-ld";
+import AuthorBio from "@/components/author-bio";
+import RelatedPosts from "@/components/related-posts";
 import { mdxComponents } from "@/components/mdx-components";
-import { POSTS_PATH, postFilePaths } from "@/utils/mdx-utils";
+import {
+  POSTS_PATH,
+  getPostModifiedDate,
+  getPostPublishedDate,
+  normalizeDateValue,
+  postFilePaths,
+  toIsoDate,
+} from "@/utils/mdx-utils";
+import { buildBlogPostingJsonLd } from "@/utils/json-ld";
+import { getRelatedPosts } from "@/utils/related-posts";
 import { siteConfig } from "data/config";
 
 interface PostPageProps {
@@ -39,6 +51,8 @@ export async function generateMetadata({
   const source = fs.readFileSync(postFilePath, "utf8");
   const { data } = matter(source);
   const canonicalUrl = `${siteConfig.siteUrl}/posts/${slug}`;
+  const publishedTime = toIsoDate(getPostPublishedDate(data));
+  const modifiedTime = toIsoDate(getPostModifiedDate(data));
 
   return {
     title: data.title,
@@ -46,13 +60,19 @@ export async function generateMetadata({
     keywords: data.keywords || (data.tags ? data.tags.join(", ") : undefined),
     alternates: {
       canonical: canonicalUrl,
+      types: {
+        "application/rss+xml": [
+          { url: "/rss.xml", title: `${siteConfig.name} RSS feed` },
+        ],
+      },
     },
     openGraph: {
       title: data.title,
       description: data.description,
       url: canonicalUrl,
       type: "article",
-      publishedTime: data.date ? new Date(data.date).toISOString() : undefined,
+      publishedTime,
+      modifiedTime,
       tags: data.tags,
       images: data.image ? [{ url: data.image }] : undefined,
       siteName: siteConfig.title,
@@ -77,10 +97,20 @@ export default async function PostPage({ params }: PostPageProps) {
 
   const source = fs.readFileSync(postFilePath, "utf8");
   const { content, data } = matter(source);
+  const publishedDate = getPostPublishedDate(data);
+  const updatedDate = normalizeDateValue(data.updated);
+  const relatedPosts = getRelatedPosts(slug, data.tags);
 
   return (
     <>
       <ScrollBar />
+      <JsonLd
+        data={buildBlogPostingJsonLd({
+          content,
+          data,
+          filePath: `${slug}.mdx`,
+        })}
+      />
       <Layout>
         <main>
           <div className="post-header mb-8">
@@ -88,10 +118,17 @@ export default async function PostPage({ params }: PostPageProps) {
               {data.title}
             </h1>
             <DateRenderer dateString={data.date} />
+            {updatedDate && updatedDate !== publishedDate ? (
+              <p className="text-sm text-gray-500 mt-1">
+                Updated <DateRenderer dateString={updatedDate} />
+              </p>
+            ) : null}
           </div>
           <article className="prose-container">
             <MDXRemote source={content} components={mdxComponents} />
           </article>
+          <AuthorBio />
+          <RelatedPosts posts={relatedPosts} />
           <Comments title={data.title} />
         </main>
       </Layout>

@@ -20,8 +20,9 @@ function resolveSiteUrl(): string {
 
 export const siteConfig = {
   name: "Sadman Yasar Sayem",
-  title: "Sadman Yasar Sayem Blogs",
-  description: "Sadman Yasar Sayem personal website and engineering blogs",
+  title: "Sadman Yasar Sayem | Full-Stack, Three.js, AI, and Kubernetes",
+  description:
+    "Engineering blog by Sadman Yasar Sayem covering full-stack web development, 3D on the web with Three.js, AI agents, AI video with ComfyUI, and Kubernetes and DevOps.",
   siteUrl: resolveSiteUrl(),
   twitterHandle: "@sadmanyasar_",
   email: "sadmanyasar8@gmail.com",

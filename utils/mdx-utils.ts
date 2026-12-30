@@ -15,6 +15,7 @@ export interface PostData {
   data: {
     title?: string;
     date?: string;
+    updated?: string;
     description?: string;
     status?: string;
     tags?: string[];
@@ -30,6 +31,43 @@ export function getPostSlug(filePath: string): string {
   return filePath.replace(/\.mdx?$/, '');
 }
 
+export function normalizeDateValue(value: unknown): string | undefined {
+  if (!value) {
+    return undefined;
+  }
+
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    return value.toISOString().slice(0, 10);
+  }
+
+  if (typeof value === 'string' && value.trim()) {
+    return value.trim();
+  }
+
+  return undefined;
+}
+
+export function getPostPublishedDate(data: PostData['data']): string | undefined {
+  return normalizeDateValue(data.date);
+}
+
+export function getPostModifiedDate(data: PostData['data']): string | undefined {
+  return normalizeDateValue(data.updated) || getPostPublishedDate(data);
+}
+
+export function toIsoDate(value?: string): string | undefined {
+  if (!value) {
+    return undefined;
+  }
+
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) {
+    return undefined;
+  }
+
+  return parsed.toISOString();
+}
+
 export function getSortedPostsData(): PostData[] {
   if (!fs.existsSync(POSTS_PATH)) return [];
 
@@ -41,7 +79,11 @@ export function getSortedPostsData(): PostData[] {
 
     return {
       content,
-      data,
+      data: {
+        ...data,
+        date: normalizeDateValue(data.date),
+        updated: normalizeDateValue(data.updated),
+      },
       filePath,
     };
   });
