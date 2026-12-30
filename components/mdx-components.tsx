@@ -17,8 +17,8 @@ export const mdxComponents = {
     if (isInlineCode) {
       return (
         <code
-          className="bg-purple-800 text-white py-0.5 px-1 rounded font-mono text-sm"
           {...props}
+          className="bg-purple-800 text-white py-0.5 px-1 rounded font-mono text-sm break-all whitespace-normal box-decoration-clone"
         />
       );
     }
