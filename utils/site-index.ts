@@ -1,5 +1,9 @@
 import { siteConfig } from 'data/config';
-import { getPostSlug, getSortedPostsData } from '@/utils/mdx-utils';
+import {
+  getPostModifiedDate,
+  getPostSlug,
+  getSortedPostsData,
+} from '@/utils/mdx-utils';
 
 function formatTopics(tags?: string[]): string {
   if (!tags?.length) {
@@ -20,7 +24,7 @@ export function buildLlmsTxt(): string {
 
   return `# Sadman Yasar Sayem - Engineering Blog & Portfolio
 
-> Personal website and engineering blog of Sadman Yasar Sayem, a Software Engineer based in Malaysia specializing in full-stack web development, Next.js, TypeScript, and modern system architectures.
+> Personal website and engineering blog of Sadman Yasar Sayem, a Software Engineer and Computer Science graduate writing about full-stack web development, 3D on the web with Three.js, AI agents, AI video with ComfyUI, and Kubernetes/DevOps.
 
 ## Author & Profile
 
@@ -38,17 +42,19 @@ ${articleLines.join('\n')}
 
 - **Languages & Frameworks**: TypeScript, JavaScript, React, Next.js, Node.js, Tailwind CSS, Svelte.
 - **Backend & Databases**: PostgreSQL, Directus, MongoDB, Firebase, GraphQL, REST APIs.
-- **Tools & DevOps**: Git, Docker, AWS, Bun, Linux.
+- **3D on the web**: Three.js.
+- **AI**: AI agents, AI video with ComfyUI, ChatGPT.
+- **Tools & DevOps**: Git, Docker, AWS, Bun, Linux, Kubernetes, GitOps, Terraform.
 `;
 }
 
 export function buildSitemapMarkdown(): string {
   const posts = getSortedPostsData();
-  const latestPostDate = posts[0]?.data.date || '';
+  const latestPostDate = posts[0] ? getPostModifiedDate(posts[0].data) || '' : '';
   const postLines = posts.map((post) => {
     const slug = getPostSlug(post.filePath);
     const title = post.data.title || slug;
-    const lastmod = post.data.date || latestPostDate;
+    const lastmod = getPostModifiedDate(post.data) || latestPostDate;
     const summary = post.data.description || title;
     const topics = formatTopics(post.data.tags);
     const topicsSuffix = topics ? ` | Topics: ${topics}` : '';
@@ -68,8 +74,9 @@ It is intended for:
 
 ---
 
-- [Home / Portfolio](${siteConfig.siteUrl}/) | Type: Profile | Lastmod: ${latestPostDate} | Summary: Personal portfolio and engineering background of Sadman Yasar Sayem, featuring work experience, social links, and latest writing. | Topics: portfolio, profile, software engineer
+- [Home / Portfolio](${siteConfig.siteUrl}/) | Type: Profile | Lastmod: ${latestPostDate} | Summary: Personal portfolio and engineering blog of Sadman Yasar Sayem covering full-stack web development, Three.js, AI, and Kubernetes/DevOps. | Topics: portfolio, profile, software engineer, full-stack, three.js, ai, kubernetes
 ${postLines.join('\n')}
 - [LLMs Index](${siteConfig.siteUrl}/llms.txt) | Type: Machine Index | Lastmod: ${latestPostDate} | Summary: Plaintext markdown index of site resources formatted for LLM consumption per the llms.txt standard. | Topics: llms, metadata, index
+- [RSS Feed](${siteConfig.siteUrl}/rss.xml) | Type: Feed | Lastmod: ${latestPostDate} | Summary: RSS feed of published engineering blog posts. | Topics: rss, feed, blog
 `;
 }

@@ -115,6 +115,13 @@ export default function Layout({ children, home = false }: LayoutProps) {
           >
             sitemap.md
           </a>
+          <span>•</span>
+          <a
+            href="/rss.xml"
+            className="hover:text-purple-400 transition-colors"
+          >
+            RSS
+          </a>
         </p>
       </footer>
     </div>

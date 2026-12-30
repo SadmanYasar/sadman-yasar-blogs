@@ -20,9 +20,16 @@ export const metadata: Metadata = {
   metadataBase: new URL(siteConfig.siteUrl),
   title: {
     default: siteConfig.title,
-    template: `%s | ${siteConfig.title}`,
+    template: `%s | ${siteConfig.name}`,
   },
   description: siteConfig.description,
+  alternates: {
+    types: {
+      "application/rss+xml": [
+        { url: "/rss.xml", title: `${siteConfig.name} RSS feed` },
+      ],
+    },
+  },
   icons: {
     icon: "/favicon.ico",
     apple: "/apple-icon.png",
