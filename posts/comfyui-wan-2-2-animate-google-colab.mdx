@@ -1,0 +1,191 @@
+---
+title: "How to Run ComfyUI With Wan 2.2 Animate and SCAIL-2 on Google Colab"
+date: "2026-12-30"
+description: "How I used the 200 monthly Colab compute units from Google AI Pro to run ComfyUI with Wan 2.2 Animate and SCAIL-2. SCAIL-2 gave me far better results, and losing the videos taught me to save my outputs."
+tags:
+  [
+    "ComfyUI",
+    "Wan 2.2",
+    "Wan Animate",
+    "SCAIL-2",
+    "Motion Transfer",
+    "Google Colab",
+    "Google AI Pro",
+    "AI Video",
+    "GPU",
+  ]
+image: "/images/comfyui-wan-2-2-animate-google-colab/comfyui-workflow.jpg"
+status: "published"
+---
+
+My Google AI Pro subscription comes with 200 Colab compute units every month, so I wanted to see how far they could take me with AI video. A few days ago I set up ComfyUI on a Google Colab notebook and ran Wan 2.2 Animate there.
+
+It worked. My test was a fluffy white Persian cat in a red bow tie, copying Michael Jackson's moves on a concert stage. I later tried SCAIL-2 in the same notebook, and it gave me far better results than Wan 2.2 Animate. I also learned a painful lesson about saving my files: I no longer have the final videos, because the Colab runtime stopped.
+
+<XEmbed url="https://x.com/sadmanyasar_/status/2135136271022567862" />
+
+In this post, I want to walk through the setup I used: how the Colab compute units fit in, how the notebook installs ComfyUI and downloads the models, how I got the ComfyUI interface open in my browser, and how I went from Wan 2.2 Animate to SCAIL-2. The full notebook is here: [ComfyUI + Wan 2.2 Animate and SCAIL-2 on Colab](https://colab.research.google.com/drive/1MNgXv218FN-YFJnRaLIE3mFLMSfMHIc5?usp=sharing).
+
+## Why I ran ComfyUI on Google Colab
+
+Wan 2.2 Animate is a big model, and video generation is slow without a proper GPU. Since my Google AI Pro plan already included GPU time on Colab, that was the natural place to try it.
+
+One naming note before we start. Google calls these **compute units**, not credits, and Google AI Pro includes **200 compute units per month**. Compute units are not hours. How long they last depends on which GPU you pick, and Google does not publish an official hourly rate for each GPU.
+
+## What you need before you start
+
+- A Google account with Google AI Pro (or another plan that gives you Colab compute units)
+- A Google Drive account, which gives you a place to copy your finished videos
+- A reference image of the character you want to animate (mine was my cat)
+- A driving video whose motion you want to copy
+- Optionally, an ngrok account and auth token, if you use the ngrok route to open ComfyUI
+
+I used a GPU runtime with an **L4** GPU and high memory.
+
+## Step 1: Mount Google Drive and install ComfyUI
+
+The first cell mounts Drive, clones ComfyUI, and installs its requirements:
+
+```python
+from google.colab import drive
+drive.mount('/content/drive')
+
+!git clone https://github.com/comfyanonymous/ComfyUI.git /content/ComfyUI
+%cd /content/ComfyUI
+!pip install -q -r requirements.txt
+```
+
+A Colab runtime is temporary, and anything left only in `/content` disappears when it is recycled. Mounting Drive only makes it available to the notebook. Nothing in my notebook copies the finished videos there automatically, so you still have to copy each one into Drive or download it yourself.
+
+## Step 2: Install the custom nodes
+
+Next, the notebook installs the custom nodes the workflow relies on: ComfyUI-Manager, VideoHelperSuite, KJNodes, ComfyUI-segment-anything-2, and comfyui_controlnet_aux, plus each one's requirements file.
+
+```bash
+%cd /content/ComfyUI/custom_nodes
+!git clone https://github.com/ltdrdata/ComfyUI-Manager.git
+!git clone https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite.git
+!git clone https://github.com/kijai/ComfyUI-KJNodes.git
+!git clone https://github.com/kijai/ComfyUI-segment-anything-2.git
+!git clone https://github.com/Fannovel16/comfyui_controlnet_aux.git
+```
+
+## Step 3: Download Wan 2.2 Animate and the helper models
+
+The notebook creates the model folders and downloads the FP8 version of Wan 2.2 Animate 14B from Kijai's Hugging Face repo, along with the text encoder, VAE, CLIP vision model, and two LoRAs:
+
+```bash
+%cd /content/ComfyUI/models
+!mkdir -p diffusion_models text_encoders vae clip_vision loras upscale_models
+
+!wget -q --show-progress -O diffusion_models/Wan2_2-Animate-14B_fp8_e4m3fn_scaled_KJ.safetensors \
+  "https://huggingface.co/Kijai/WanVideo_comfy_fp8_scaled/resolve/main/Wan22Animate/Wan2_2-Animate-14B_fp8_e4m3fn_scaled_KJ.safetensors"
+```
+
+The rest of the downloads are:
+
+- `umt5_xxl_fp8_e4m3fn_scaled.safetensors` into `text_encoders`
+- `wan_2.1_vae.safetensors` into `vae`
+- `clip_vision_h.safetensors` into `clip_vision`
+- `WanAnimate_relight_lora_fp16.safetensors` into `loras`
+- `lightx2v_I2V_14B_480p_cfg_step_distill_rank64_bf16.safetensors` into `loras`
+- `RealESRGAN_x2plus.pth` into `upscale_models`, a 2x upscaler for polishing a 480p render to 960p
+
+## Step 4: Open the ComfyUI interface from Colab
+
+ComfyUI runs as a web app on port 8188 inside the Colab machine, so you need a way to reach it from your own browser. My notebook has three different tunnel approaches:
+
+1. **Cloudflare Tunnel**, started in the same first cell, which prints a `trycloudflare.com` link.
+2. **Pinggy**, which restarts ComfyUI on `127.0.0.1:8188` and opens an SSH reverse tunnel.
+3. **ngrok**, which reads an auth token from Colab secrets and prints a public link.
+
+Here is the core of the ngrok setup, which checks that ComfyUI is responding before printing the link:
+
+```python
+import urllib.request
+from pyngrok import ngrok, conf
+from google.colab import userdata
+
+print("ComfyUI status:", urllib.request.urlopen("http://127.0.0.1:8188/system_stats", timeout=3).status)
+
+token = userdata.get("NGROK_AUTHTOKEN").strip()
+pyngrok_cfg = conf.PyngrokConfig(auth_token=token)
+ngrok.set_auth_token(token)
+
+tunnel = ngrok.connect(8188, "http", pyngrok_config=pyngrok_cfg)
+print("\nOPEN COMFYUI:", tunnel.public_url)
+```
+
+If you use this, store the token in Colab's Secrets panel (the key icon on the left) instead of pasting it into the notebook. There is also a small health-check cell that requests `http://127.0.0.1:8188/system_stats` and prints the status code, which is handy for telling "ComfyUI is down" apart from "the tunnel is down".
+
+### A note on Colab's rules
+
+Colab's FAQ lists activities that are restricted on its managed runtimes. Two of them are worth knowing about here. On runtimes "running free of charge, without a positive Colab compute unit balance", Colab disallows "bypassing the notebook UI to interact primarily via a web UI". That restriction is lifted if you are on a paid plan and keep a positive compute unit balance, which is the situation with Google AI Pro's monthly compute units. Separately, "connecting to remote proxies" and "creating deepfakes" are disallowed on all managed Colab runtimes. If you animate real people, keep that last one in mind, and check the [Colab FAQ](https://research.google.com/colaboratory/faq.html) yourself before relying on any tunnel setup.
+
+## Step 5: Load the Wan Animate 2 workflow
+
+Once ComfyUI is open, I used the **Wan Animate 2** character animation workflow. Despite the name, it runs on the Wan 2.2 Animate model I downloaded earlier. The workflow takes a reference image and a driving video, and transfers the motion from the video onto the character in the image.
+
+The inputs were simple:
+
+- **Reference image:** my white Persian cat, standing upright with its arms out, wearing a red bow tie
+- **Driving video:** `singer.mp4`, a Michael Jackson performance clip
+
+The post I embedded above shows this workflow while it was running, with both inputs loaded.
+
+## Step 6: Set the prompts and generation settings
+
+The settings live in the **Motion Transfer (Wan Animate 2)** subgraph. Here is what I used:
+
+- **Character description:** "A fluffy white Persian cat wearing a red bow tie around its neck, standing upright on its hind legs." The background description puts the cat on a dimly lit 1980s live concert stage with overhead spotlights, stage haze, and a dark crowd.
+- **Main prompt:** the same cat "performing energetic stage choreography on a 1988 live concert stage", with rhythmic footwork, sliding steps, dramatic arm gestures, and spins, plus concert film grain and photorealistic fur.
+- **Negative prompt:** the workflow's default negative prompt.
+- `pose_strength`: 1.00, `pose_start_percent`: 0.00, `pose_end_percent`: 1.00
+- `reference_image_strength`: 1.00
+- `enable_context_window`: true
+- `cache_device`: gpu, `cache_dtype`: int8
+- `width`: 480, `height`: 832
+- `fragment_length`: 81
+
+The model fields point to the files from Step 3: the Wan 2.2 Animate 14B FP8 model, the relight LoRA, the umt5 text encoder, `clip_vision_h`, and the Wan 2.1 VAE. The output goes through a Video Stitch node into Save Video.
+
+Then comes the waiting. Generating the videos took a lot of time: several hours. That is worth planning for before you start a run, because the runtime keeps using compute units while you wait.
+
+## Step 7: Try SCAIL-2 for motion transfer
+
+Later, I added **SCAIL-2** to the same Colab notebook. According to the [ComfyUI documentation](https://docs.comfy.org/tutorials/video/zai/scail2), SCAIL-2 is an end-to-end character animation model built on Wan 2.1. Like Wan 2.2 Animate, it takes a reference image of a character and a driving video. It has two modes: animation mode, where the reference character performs the motion, and replacement mode, where it swaps a tracked person in the video for the reference character. ComfyUI has built-in nodes for it and uses SAM 3 to track the characters.
+
+The last cell of my notebook downloads three additional files:
+
+- `wan2.1_14B_SCAIL_2_int8_convrot.safetensors` (16G) into `diffusion_models`
+- `wan2.1_SCAIL_2_DPO_lora_bf16.safetensors` (1.2G) into `loras`
+- `sam3.1_multiplex_fp16.safetensors` (1.7G) into `checkpoints`
+
+After the downloads, the same cell lists the file sizes and checks that ComfyUI is still responding.
+
+SCAIL-2 gave me far better results than Wan 2.2 Animate. The character was placed better in the scene, and the whole video looked much more realistic. If I were starting this project again, SCAIL-2 would be the model I would try first.
+
+## The lesson: save your videos before the runtime ends
+
+Unfortunately, I cannot show you any of those videos now. The Colab runtime stopped, and I do not have the final videos anymore. After waiting several hours for them to generate, that stung.
+
+I had mounted Google Drive at the very beginning, but that only connects Drive to the runtime. ComfyUI and all the models I downloaded live on the runtime's own disk under `/content/ComfyUI`, and ComfyUI saves its output there by default, in `/content/ComfyUI/output`. When the runtime ends, those files go with it.
+
+So as soon as a video finishes, copy it into Google Drive under `/content/drive/MyDrive`, or download it to your computer. Check that the copy actually opens, and only then disconnect the runtime. Do not wait until the end of a session that might last several hours.
+
+## Checklist: running ComfyUI with Wan 2.2 Animate and SCAIL-2 on Colab
+
+1. Pick a GPU runtime in Colab and check your compute unit balance first.
+2. Mount Google Drive so you have somewhere to copy your outputs later.
+3. Install an up-to-date version of ComfyUI and the custom nodes your workflow needs.
+4. Download the Wan 2.2 Animate model and its helper models into the right folders.
+5. Start ComfyUI, open it through a tunnel, and keep tunnel tokens in Colab Secrets.
+6. Load the Wan Animate 2 workflow, add your reference image and driving video, and write prompts that describe the character and the scene.
+7. If you want to try SCAIL-2, download its model, DPO LoRA, and SAM 3.1 checkpoint, and load a SCAIL-2 workflow.
+8. Allow several hours for generation, and keep an eye on your compute units while it renders.
+9. Copy every finished video to Google Drive or download it as soon as it is done, and check that you can open it.
+10. Disconnect the runtime only after your videos are saved, so it stops using compute units.
+
+## What I took away
+
+The setup is mostly downloading and waiting. The interesting part is the workflow: a reference image, a driving video, and a prompt that tells the model what the scene should look like. Getting a hosted GPU through a subscription I already had made it easy to experiment with both models without buying hardware, and trying a second model paid off, because SCAIL-2 was a big improvement for me. Next time, I will start with SCAIL-2 and copy each video out of Colab the moment it finishes rendering.

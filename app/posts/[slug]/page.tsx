@@ -124,6 +124,13 @@ export default async function PostPage({ params }: PostPageProps) {
               </p>
             ) : null}
           </div>
+          {data.image && !content.includes(data.image) ? (
+            <img
+              src={data.image}
+              alt={data.title ? `${data.title} cover` : "Post cover"}
+              className="w-full h-auto rounded-lg mb-8"
+            />
+          ) : null}
           <article className="prose-container">
             <MDXRemote source={content} components={mdxComponents} />
           </article>
